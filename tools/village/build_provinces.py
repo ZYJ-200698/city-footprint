@@ -27,7 +27,10 @@ import sys
 import time
 import zlib
 
-import shapefile
+# Windows 后台 shell 常为 GBK，打印 ✓ 等字符会崩，统一按 UTF-8 输出
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CACHE = os.path.join(HERE, "cache")
@@ -366,6 +369,34 @@ def wgs2gcj(lng, lat):
 
 
 # ---------------- 单省处理 ----------------
+def choose_name_field(en, fields, recs):
+    nf, how = pick_name_field(fields, recs)
+    if not nf and en == "hongkong" and "Subunit" in fields:
+        return "Subunit", "statistical-unit"
+    return nf, how
+
+
+def clean_point_name(en, name, how):
+    if en == "guangdong" and ("争议" in name or "�" in name):
+        return ""
+    if en == "hongkong" and how == "statistical-unit":
+        return f"统计单元 {name}"
+    return name
+
+
+def dedupe_points(points):
+    # 同一图层可能合法存在同名同代表点的记录；只在不同图层之间去重。
+    owners, dedup = {}, []
+    for point in points:
+        key = (point[1], point[3], point[4])
+        source = point[5]
+        if key in owners and owners[key] != source:
+            continue
+        owners[key] = source
+        dedup.append(point[:5])
+    return dedup
+
+
 def process(en, force=False):
     if en == "yunnan":
         print("  [跳过] 云南已完成")
@@ -404,9 +435,11 @@ def process(en, force=False):
             fields, recs = dbf_rows(t_dbf)
             if not fields:
                 continue
-            nf, how = pick_name_field(fields, recs)
+            nf, how = choose_name_field(en, fields, recs)
             cf = pick_field(fields, recs, None, numeric=True)
             tf = pick_field(fields, recs, TOWN_SUFFIX, max_len=12)
+            if en == "hongkong" and how == "statistical-unit" and "TPU" in fields:
+                tf = "TPU"
             if not nf:
                 print(f"    - {os.path.basename(shp['name'])} 村名字段未识别，字段={fields[:8]}")
                 continue
@@ -421,13 +454,13 @@ def process(en, force=False):
                 x, y = centers[i]
                 if not (70 < x < 140 and 0 < y < 56):
                     continue
-                name = (rec[ni] or "").strip()
+                name = clean_point_name(en, (rec[ni] or "").strip(), how)
                 if not name:
                     continue
                 vcode = (rec[ci] or "").strip() if ci is not None else ""
                 town = (rec[ti] or "").strip() if ti is not None else ""
                 lng, lat = wgs2gcj(x, y)
-                points.append([vcode, name, town, round(lng, 5), round(lat, 5)])
+                points.append([vcode, name, town, round(lng, 5), round(lat, 5), shp["name"]])
                 cnt += 1
             used.append(f"{os.path.basename(shp['name'])}:{cnt}")
             print(f"    - {os.path.basename(shp['name'])} 村名={nf}({how}) 代码={cf} 乡镇={tf} -> {cnt} 点")
@@ -440,14 +473,7 @@ def process(en, force=False):
         print(f"  !! {cn} 无有效点位")
         return False
 
-    # 去重用「村名 + 坐标」：代码字段在不同省可能只到区县级，按代码去重会把整县压成一条
-    seen, dedup = set(), []
-    for p in points:
-        key = (p[1], p[3], p[4])
-        if key in seen:
-            continue
-        seen.add(key)
-        dedup.append(p)
+    dedup = dedupe_points(points)
     dedup.sort(key=lambda v: v[0])
     lngs = [p[3] for p in dedup]
     lats = [p[4] for p in dedup]
@@ -459,6 +485,8 @@ def process(en, force=False):
         "bounds": [round(min(lngs), 4), round(min(lats), 4), round(max(lngs), 4), round(max(lats), 4)],
         "points": dedup,
     }
+    if en == "hongkong":
+        payload["notice"] = "香港数据混合选区、乡郊代表选举边界、行政区与统计单元，不是完整村级地名名录。"
     os.makedirs(OUT_DIR, exist_ok=True)
     with open(out_path, "w", encoding="utf-8") as fh:
         json.dump(payload, fh, separators=(",", ":"), ensure_ascii=False)

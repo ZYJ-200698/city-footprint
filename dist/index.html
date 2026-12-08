@@ -15,6 +15,28 @@
 </head>
 <body>
 
+<section id="privacy-gate" class="hidden" role="dialog" aria-modal="true" aria-labelledby="privacy-gate-title">
+  <div class="privacy-card">
+    <img src="icons/icon-192.png" alt="" width="64" height="64">
+    <h1 id="privacy-gate-title">欢迎使用城市足迹</h1>
+    <p>请阅读并同意隐私政策后继续使用。你的足迹、笔记和照片仅保存在本机，我们不会上传或收集这些数据。</p>
+    <details>
+      <summary>阅读隐私政策</summary>
+      <div>
+        <p><b>我们处理的信息</b>：你主动添加的城市记录、愿望、笔记和照片。数据存储在本机 localStorage 或 IndexedDB，不经过开发者服务器。</p>
+        <p><b>设备权限</b>：仅在你点击“用我的定位”时请求定位，用于计算附近村落；仅在你主动添加照片时调用系统照片选择器。拒绝权限不影响手动记录。</p>
+        <p><b>分享与备份</b>：只有点击分享或导出时，才通过系统分享面板发送你选择的文件。应用无广告、无统计 SDK、无账号体系，也不追踪你。</p>
+        <p><b>你的权利</b>：可删除单条记录、导出备份，或通过系统设置清除应用数据。卸载应用可能永久删除本机数据，请提前备份。</p>
+        <p><b>地图与村落数据</b>：仅作个人旅行记录参考，不用于导航；香港部分记录为统计单元，北京、上海部分数字名称为街坊或片区编号。</p>
+      </div>
+    </details>
+    <div class="privacy-actions">
+      <button id="privacy-disagree" class="btn btn-ghost">不同意并退出</button>
+      <button id="privacy-agree" class="btn">同意并继续</button>
+    </div>
+  </div>
+</section>
+
 <!-- 启动屏 -->
 <div id="splash">
   <img src="icons/icon-192.png" alt="城市足迹">
@@ -95,7 +117,7 @@
     </div>
     <div class="me-block">
       <h3>关于</h3>
-      <p class="me-desc">城市足迹 v2.12 · 数据仅存本机，不上传任何服务器。<br>地图数据来源：高德 DataV GeoAtlas（中国）、Natural Earth（世界）。<br>村落点位来源：china-village-boundaries 开源整理（2016±，CC0，原始权利不明），全国 33 个省级单位、72.9 万条村级点位，仅供参考，不作导航依据。</p>
+      <p class="me-desc">城市足迹 v2.13 · 数据仅存本机，不上传任何服务器。<br>地图数据来源：高德 DataV GeoAtlas（中国）、Natural Earth（世界）。<br>村落点位来源：china-village-boundaries 开源整理（2016±，CC0，原始权利不明），仅供参考，不作导航依据。香港部分记录为统计单元；北京、上海部分数字名称为街坊或片区编号。<br><a href="privacy.html">查看隐私政策</a></p>
     </div>
   </section>
 </main>
@@ -120,7 +142,7 @@
     <button data-km="50">50 km</button>
   </div>
   <div class="search-box nr-search-box">
-    <input id="nearby-search" type="search" placeholder="搜村名，查看该村周边，如：磨憨村委会">
+    <input id="nearby-search" type="search" placeholder="输入村名开头（至少 2 字），如：磨憨">
   </div>
   <p id="nearby-status">正在载入村级数据…</p>
   <div id="nearby-list"></div>
@@ -202,6 +224,7 @@
 </div>
 
 <script src="lib/echarts.min.js"></script>
+<script src="native.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

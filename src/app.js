@@ -22,6 +22,7 @@ const S = {
 const REC_KEY = 'fp_records_v1';
 const WISH_KEY = 'fp_wish_v1';
 const THEME_KEY = 'fp_theme_v1';
+const PRIVACY_KEY = 'fp_privacy_accepted_v1';
 const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => Array.from(document.querySelectorAll(sel));
 
@@ -138,6 +139,14 @@ const idb = {
       req.onerror = () => res([]);
     });
   },
+  clear() {
+    return new Promise((res, rej) => {
+      const tx = idb.db.transaction('photos', 'readwrite');
+      tx.objectStore('photos').clear();
+      tx.oncomplete = res;
+      tx.onerror = () => rej(tx.error);
+    });
+  },
 };
 
 async function photoURL(pid) {
@@ -160,6 +169,53 @@ function toast(msg, ms = 1800) {
 function today() {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function ensurePrivacyConsent() {
+  if (!window.NativeApp?.isNative || window.NativeApp.platform !== 'android' || localStorage.getItem(PRIVACY_KEY)) {
+    return Promise.resolve();
+  }
+  const gate = $('#privacy-gate');
+  gate.classList.remove('hidden');
+  $('#splash')?.classList.add('hidden');
+  window.NativeApp.hideSplash();
+  return new Promise((resolve) => {
+    $('#privacy-agree').addEventListener('click', () => {
+      localStorage.setItem(PRIVACY_KEY, new Date().toISOString());
+      gate.classList.add('hidden');
+      resolve();
+    });
+    $('#privacy-disagree').addEventListener('click', () => window.NativeApp.exitApp());
+  });
+}
+
+function handleNativeBack() {
+  if (!$('#photo-viewer').classList.contains('hidden')) {
+    $('#photo-viewer').classList.add('hidden');
+  } else if (!$('#sheet').classList.contains('hidden') || !$('#country-sheet').classList.contains('hidden')) {
+    closeSheets();
+  } else if (!$('#nearby-sheet').classList.contains('hidden')) {
+    closeNearby();
+  } else if (NR.pickMode) {
+    setPickMode(false);
+  } else if (S.tab !== 'map') {
+    switchTab('map');
+  } else if (S.mapScope === 'china' && S.mapLevel === 'province') {
+    showChina({ fxMode: 'close' });
+  } else if (S.mapScope !== 'china') {
+    showChina({ fxMode: 'close' });
+  } else {
+    window.NativeApp.exitApp();
+  }
+}
+
+function bindNativeExperience() {
+  if (!window.NativeApp?.isNative) return;
+  window.addEventListener('native-back', handleNativeBack);
+  document.addEventListener('focusin', (e) => {
+    if (!e.target.matches('input, textarea')) return;
+    setTimeout(() => e.target.scrollIntoView({ block: 'center', behavior: 'smooth' }), 250);
+  });
 }
 /* 省份着色：按「已去城市数/全省城市数」连续插值。
    低比例段极淡（去 1 城近乎未点亮），足迹越密颜色越饱满。 */
@@ -920,14 +976,16 @@ async function onShareClick() {
     const url = await shareCard();
     const blob = await (await fetch(url)).blob();
     const file = new File([blob], `城市足迹_${today().replaceAll('-', '')}.png`, { type: 'image/png' });
+    if (window.NativeApp?.isNative && await window.NativeApp.shareBlob(blob, file.name, '我的城市足迹')) return;
     if (navigator.canShare && navigator.canShare({ files: [file] })) {
       await navigator.share({ files: [file], title: '我的城市足迹', text: '我的城市足迹' });
       return;
     }
     const a = document.createElement('a');
     a.href = url; a.download = file.name; a.click();
-    toast('分享图已保存到相册/下载');
+    toast('分享图已保存到下载目录');
   } catch (e) {
+    if (window.NativeApp?.isNative) { toast('未完成分享'); return; }
     console.error(e);
     if (S._shareURL) {
       const a = document.createElement('a');
@@ -954,16 +1012,26 @@ function base64ToBlob(b64, type = 'image/jpeg') {
 
 async function exportBackup() {
   toast('正在打包备份…');
-  const photos = {};
-  for (const p of await idb.all()) photos[p.id] = await blobToBase64(p.blob);
-  const data = { app: 'city-footprint', version: 2, exportedAt: new Date().toISOString(), records: S.records, wish: S.wish, photos };
-  const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = `城市足迹备份_${today().replaceAll('-', '')}.json`;
-  a.click();
-  URL.revokeObjectURL(a.href);
-  toast('备份已导出');
+  try {
+    const photos = {};
+    for (const p of await idb.all()) photos[p.id] = await blobToBase64(p.blob);
+    const data = { app: 'city-footprint', version: 2, exportedAt: new Date().toISOString(), records: S.records, wish: S.wish, photos };
+    const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
+    const filename = `城市足迹备份_${today().replaceAll('-', '')}.json`;
+    if (window.NativeApp?.isNative && await window.NativeApp.shareBlob(blob, filename, '城市足迹备份')) {
+      toast('备份已生成');
+      return;
+    }
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    toast('备份已导出');
+  } catch (_) {
+    toast(window.NativeApp?.isNative ? '未完成备份分享' : '备份导出失败');
+  }
 }
 
 async function importBackup(e) {
@@ -972,14 +1040,16 @@ async function importBackup(e) {
   if (!file) return;
   try {
     const data = JSON.parse(await file.text());
-    if (data.app !== 'city-footprint' || !data.records) throw new Error('bad file');
+    if (data.app !== 'city-footprint' || !data.records || typeof data.records !== 'object' || Array.isArray(data.records)) throw new Error('bad file');
+    if (data.photos && (typeof data.photos !== 'object' || Array.isArray(data.photos))) throw new Error('bad photos');
+    const photoBlobs = Object.entries(data.photos || {}).map(([pid, base64]) => ({ id: pid, blob: base64ToBlob(base64), ts: Date.now() }));
     if (!confirm('导入将覆盖当前全部记录和照片，确定继续吗？')) return;
     S.records = data.records;
     S.wish = data.wish || {};
     saveRecords(); saveWish();
-    for (const pid in (data.photos || {})) {
-      await idb.put({ id: pid, blob: base64ToBlob(data.photos[pid]), ts: Date.now() });
-    }
+    await idb.clear();
+    for (const photo of photoBlobs) await idb.put(photo);
+    for (const url of Object.values(S.photoURLs)) URL.revokeObjectURL(url);
     S.photoURLs = {};
     markListDirty();
     if (S.mapScope === 'china' && S.mapLevel === 'national') showChina();
@@ -1027,22 +1097,30 @@ function switchTab(tab) {
   }
 }
 
-/* ================= 周边发现（村级点位 · 云南试点） =================
-   数据：assets/data/village/52.json（13,554 个村的中心点，已统一为 GCJ-02）
+/* ================= 周边发现（村级点位 · 全国） =================
+   数据：assets/data/village/<省码>.json（分省点位，统一为 GCJ-02）
+   搜索：assets/data/village/search/（两字前缀哈希分桶，单次只取一桶）
    原则：点位只用于「算距离」，不用于「画地图」——底图合规性由现有地图负责。
    坐标红线：浏览器定位返回 WGS84，必须转 GCJ-02 再与村点比较，否则偏移数百米。 */
 const NR = {
-  index: null,       // assets/data/village/index.json
-  provs: {},         // 省代码 -> 点位数组（懒加载）
+  index: null,
+  provs: {},
   loadingIdx: null,
+  searchIndex: null,
+  loadingSearchIdx: null,
+  searchBuckets: {},
+  searchSeq: 0,
+  searchTimer: null,
   radius: 10,
   pickMode: false,
   origin: null,
   results: [],
+  notice: '',
   loadedProvs: [],
 };
 
 const NR_INDEX_URL = 'assets/data/village/index.json';
+const NR_SEARCH_URL = 'assets/data/village/search/';
 
 /* 全国村级点位是分省文件，按需加载：只取与查询点相关的省份 */
 function loadIndex() {
@@ -1148,6 +1226,8 @@ function openNearby() {
 }
 
 function closeNearby() {
+  clearTimeout(NR.searchTimer);
+  NR.searchSeq++;
   $('#nearby-mask').classList.add('hidden');
   $('#nearby-sheet').classList.add('hidden');
   setPickMode(false);
@@ -1187,6 +1267,7 @@ async function queryNearby(lng, lat, label) {
   nrStatus('正在加载周边省份数据…');
   await loadIndex();
   const codes = pickProvCodes(lng, lat, Math.max(NR.radius, 50));
+  NR.notice = codes.includes('81') ? '香港含统计单元，非完整村名录 · ' : '';
   await Promise.all(codes.map(loadProv));
   NR.loadedProvs = Array.from(new Set([...NR.loadedProvs, ...codes]));
   const rows = [];
@@ -1217,68 +1298,117 @@ function renderNearby() {
     }
     near.sort((a, b) => a.dist - b.dist);
     const top = near.slice(0, 8);
-    nrStatus(`${label} · ${NR.radius} km 内没有村落，下面是最近的 ${top.length} 个`);
+    nrStatus(`${NR.notice}${label} · ${NR.radius} km 内没有村落，下面是最近的 ${top.length} 个`);
     list.innerHTML = top.map(nrRowHTML).join('');
     return;
   }
-  nrStatus(`${label} · ${NR.radius} km 内共 ${rows.length} 个村，列出最近 ${Math.min(rows.length, 40)} 个`);
+  nrStatus(`${NR.notice}${label} · ${NR.radius} km 内共 ${rows.length} 个点位，列出最近 ${Math.min(rows.length, 40)} 个`);
   list.innerHTML = rows.slice(0, 40).map(nrRowHTML).join('');
+}
+
+function villageDisplayName(name) {
+  return /^\d{5,}$/.test(name) ? `${name} 街坊（片区）` : name;
 }
 
 function nrRowHTML(r) {
   const dist = r.dist < 1 ? `${Math.round(r.dist * 1000)} m` : `${r.dist.toFixed(1)} km`;
   return `<div class="nr-row" data-pac="${r.pac}">
-    <span class="nr-name">${r.name}<span class="nr-town"> · ${r.town || '—'}</span></span>
+    <span class="nr-name">${villageDisplayName(r.name)}<span class="nr-town"> · ${r.town || '—'}</span></span>
     <span class="nr-dist">${dist}</span>
   </div>`;
 }
 
-function geoLocate() {
-  if (!navigator.geolocation) { nrStatus('当前环境不支持定位'); return; }
+async function geoLocate() {
   nrStatus('正在获取定位…');
-  navigator.geolocation.getCurrentPosition(
-    (pos) => {
-      const [lng, lat] = wgs2gcj(pos.coords.longitude, pos.coords.latitude);
-      queryNearby(lng, lat, '我的位置');
-    },
-    (err) => nrStatus(`定位失败：${err && err.message ? err.message : '未授权或超时'}`),
-    { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 }
-  );
+  try {
+    let pos;
+    if (window.NativeApp?.isNative) {
+      pos = await window.NativeApp.getCurrentPosition();
+    } else {
+      if (!navigator.geolocation) { nrStatus('当前环境不支持定位'); return; }
+      pos = await new Promise((resolve, reject) => {
+        navigator.geolocation.getCurrentPosition(resolve, reject, {
+          enableHighAccuracy: true, timeout: 12000, maximumAge: 60000,
+        });
+      });
+    }
+    if (!pos) { nrStatus('当前环境无法使用原生定位'); return; }
+    const [lng, lat] = wgs2gcj(pos.coords.longitude, pos.coords.latitude);
+    await queryNearby(lng, lat, '我的位置');
+  } catch (err) {
+    nrStatus(`定位失败：${err?.message || '未授权或超时'}`);
+  }
+}
+
+function loadSearchIndex() {
+  if (NR.searchIndex) return Promise.resolve(NR.searchIndex);
+  if (!NR.loadingSearchIdx) {
+    NR.loadingSearchIdx = fetchJSON(NR_SEARCH_URL + 'index.json').then((d) => {
+      NR.searchIndex = d;
+      return d;
+    });
+  }
+  return NR.loadingSearchIdx;
+}
+
+function searchBucketFor(prefix, buckets) {
+  let value = 2166136261;
+  for (const char of prefix) value = Math.imul(value ^ char.codePointAt(0), 16777619) >>> 0;
+  return value % buckets;
+}
+
+async function loadSearchBucket(prefix) {
+  const index = await loadSearchIndex();
+  const bucket = searchBucketFor(prefix, index.buckets);
+  if (!NR.searchBuckets[bucket]) {
+    NR.searchBuckets[bucket] = fetchJSON(`${NR_SEARCH_URL}${bucket.toString(16).padStart(3, '0')}.json`)
+      .then((d) => d.prefixes || {})
+      .catch((error) => {
+        delete NR.searchBuckets[bucket];
+        throw error;
+      });
+  }
+  return NR.searchBuckets[bucket];
 }
 
 async function searchVillage(q) {
   const kw = (q || '').trim();
-  if (kw.length < 1) { renderNearby(); return; }
-  await loadIndex().catch(() => null);
-  if (!NR.index) { nrStatus('数据目录未就绪'); return; }
-
-  // 村名搜索需要全国范围：把尚未加载的省份按批补上
-  const unloaded = NR.index.provinces.map((p) => p.code).filter((c) => !NR.provs[c]);
-  if (unloaded.length) {
-    nrStatus(`正在加载全国 ${NR.index.provinces.length} 省数据以便搜索（已加载 ${NR.index.provinces.length - unloaded.length} 省）…`);
-    for (let i = 0; i < unloaded.length; i += 4) {
-      await Promise.all(unloaded.slice(i, i + 4).map((c) => loadProv(c).catch(() => [])));
-      nrStatus(`正在加载全国数据… ${Math.min(i + 4, unloaded.length)}/${unloaded.length} 省`);
-    }
-    NR.loadedProvs = NR.index.provinces.map((p) => p.code);
+  const seq = ++NR.searchSeq;
+  const list = $('#nearby-list');
+  if (!kw) { renderNearby(); return; }
+  if (Array.from(kw).length < 2) {
+    nrStatus('请至少输入村名前 2 个字，例如「磨憨」');
+    list.innerHTML = '';
+    return;
   }
+
+  const prefix = Array.from(kw).slice(0, 2).join('');
+  nrStatus(`正在检索「${kw}」…`);
+  let prefixes;
+  try {
+    prefixes = await loadSearchBucket(prefix);
+  } catch (_) {
+    if (seq === NR.searchSeq) nrStatus('村名索引载入失败，请稍后重试');
+    return;
+  }
+  if (seq !== NR.searchSeq) return;
 
   const hits = [];
-  for (const pts of allLoadedPoints()) {
-    for (const p of pts) {
-      if (p[1].includes(kw) || (p[2] && p[2].includes(kw))) {
-        hits.push({ pac: p[0], name: p[1], town: p[2], lng: p[3], lat: p[4] });
-        if (hits.length >= 40) break;
-      }
-    }
-    if (hits.length >= 40) break;
+  let total = 0;
+  for (const p of prefixes[prefix] || []) {
+    if (!p[0].includes(kw)) continue;
+    total++;
+    if (hits.length < 40) hits.push({ name: p[0], town: p[1], lng: p[2], lat: p[3] });
   }
-  const list = $('#nearby-list');
-  if (!hits.length) { nrStatus(`没有匹配「${kw}」的村`); list.innerHTML = ''; return; }
-  nrStatus(`「${kw}」匹配 ${hits.length}${hits.length >= 40 ? '+' : ''} 条，点一条查看它周边的村`);
+  if (!hits.length) {
+    nrStatus(`没有匹配「${kw}」的村名；请从村名开头输入`);
+    list.innerHTML = '';
+    return;
+  }
+  nrStatus(`「${kw}」匹配 ${total} 条${total > hits.length ? `，显示前 ${hits.length} 条` : ''}，点一条查看周边`);
   list.innerHTML = hits
     .map((h) => `<div class="nr-row" data-lng="${h.lng}" data-lat="${h.lat}" data-label="${h.name}">
-      <span class="nr-name">${h.name}<span class="nr-town"> · ${h.town || '—'}</span></span>
+      <span class="nr-name">${villageDisplayName(h.name)}<span class="nr-town"> · ${h.town || '—'}</span></span>
       <span class="nr-dist">查看周边 ›</span></div>`)
     .join('');
 }
@@ -1325,7 +1455,11 @@ function bindNearby() {
   });
 
   const si = $('#nearby-search');
-  si.addEventListener('input', (e) => searchVillage(e.target.value));
+  si.addEventListener('input', (e) => {
+    clearTimeout(NR.searchTimer);
+    const value = e.target.value;
+    NR.searchTimer = setTimeout(() => searchVillage(value), 180);
+  });
 
   $('#nearby-list').addEventListener('click', (e) => {
     const row = e.target.closest('.nr-row');
@@ -1344,6 +1478,8 @@ window.__nr = {
   state: NR,
   loadIndex,
   loadProv,
+  loadSearchBucket,
+  search: searchVillage,
   open: openNearby,
   async query(lng, lat, label) {
     openNearby();
@@ -1356,6 +1492,7 @@ window.__nr = {
 
 /* ================= 启动 ================= */
 async function boot() {
+  await ensurePrivacyConsent();
   loadRecords();
   loadWish();
   loadTheme();
@@ -1390,6 +1527,7 @@ async function boot() {
   bindSheet();
   bindMe();
   bindNearby();
+  bindNativeExperience();
   applyTheme();
   applyInstallGuide();
   // 首次用户手势内恢复 AudioContext，使后续特效音效可正常播放
@@ -1398,6 +1536,7 @@ async function boot() {
     if (c && c.state !== 'running') c.resume();
   }, { passive: true });
   await showChina({ silent: true });
+  window.NativeApp?.hideSplash();
 
   // 关闭启动屏后播放开云雾散：splash z-index:200、reveal-fx z-index:250，云朵在 splash 之上独立展开；
   // 一旦 splash 完全消失，留下的 cream 天空 + 拨云见日自然过渡到下方已 setOption 好的中国地图。
@@ -1414,7 +1553,7 @@ async function boot() {
 
   // SW 自更新：每次启动主动 update()，并监听 controllerchange 让新 SW 立即接管当前页。
   // 解决 iOS PWA（桌面图标进程）拿不到 Safari 标签页里激活的新 SW 这一长期坑。
-  if ('serviceWorker' in navigator) {
+  if (!window.NativeApp?.isNative && 'serviceWorker' in navigator) {
     navigator.serviceWorker.register('sw.js').then((reg) => {
       try { reg.update(); } catch (_) {}
       if (!reg.active && !navigator.serviceWorker.controller) return;

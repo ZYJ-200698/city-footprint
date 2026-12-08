@@ -1,0 +1,23 @@
+{
+  "appId": "com.cityfootprint.app",
+  "appName": "城市足迹",
+  "webDir": "dist",
+  "ios": {
+    "contentInset": "never"
+  },
+  "android": {
+    "backgroundColor": "#F2F5FA"
+  },
+  "plugins": {
+    "SplashScreen": {
+      "launchAutoHide": false,
+      "backgroundColor": "#1565C0",
+      "showSpinner": false
+    },
+    "StatusBar": {
+      "overlaysWebView": false,
+      "style": "LIGHT",
+      "backgroundColor": "#1565C0"
+    }
+  }
+}

@@ -1,10 +1,12 @@
 /* 城市足迹 Service Worker：核心预缓存 + 省级地图运行时缓存，全离线可用 */
-const CACHE = 'fp-v24';
+const CACHE = 'fp-v25';
 const CORE = [
   './',
   './index.html',
   './styles.css',
+  './native.js',
   './app.js',
+  './privacy.html',
   './manifest.webmanifest',
   './lib/echarts.min.js',
   './assets/geo/china.json',

@@ -1,0 +1,26 @@
+{
+  "name": "city-footprint",
+  "version": "2.13.0",
+  "private": true,
+  "description": "城市足迹 iOS、Android 与 PWA 容器",
+  "scripts": {
+    "sync:web": "node tools/sync_dist.mjs",
+    "native:sync": "npm run sync:web && cap sync",
+    "native:android": "npm run native:sync && cap open android",
+    "native:ios": "npm run native:sync && cap open ios"
+  },
+  "dependencies": {
+    "@capacitor/app": "8.1.2",
+    "@capacitor/core": "8.6.2",
+    "@capacitor/filesystem": "8.1.5",
+    "@capacitor/geolocation": "8.2.5",
+    "@capacitor/share": "8.0.3",
+    "@capacitor/splash-screen": "8.0.2",
+    "@capacitor/status-bar": "8.0.4"
+  },
+  "devDependencies": {
+    "@capacitor/android": "8.6.2",
+    "@capacitor/cli": "8.6.2",
+    "@capacitor/ios": "8.6.2"
+  }
+}
