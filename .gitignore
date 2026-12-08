@@ -22,3 +22,18 @@ src/assets/fx/A_single*
 
 # 村级数据下载缓存（体积大，可重新生成）
 tools/village/cache/
+
+# ===== Capacitor 生成的原生目录（体积大，本地按 npx cap add/sync 生成） =====
+android/
+ios/
+
+# ===== 社媒发帖导出与 Python 缓存 =====
+out/
+**/__pycache__/
+*.pyc
+
+# ===== dist 中的非运行时素材（源码保留在 src/assets/geo/raw） =====
+dist/assets/fx/_preview*
+dist/assets/fx/A_single*
+dist/assets/geo/raw/
+
